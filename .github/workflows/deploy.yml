@@ -1,0 +1,61 @@
+name: Deploy Glassbox oci-image-v1 to ms.computer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install ms.computer CLI
+        run: |
+          curl -fsSL https://get.ms.computer/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Stage dynamic app, plan, build oci-image-v1, and deploy
+        id: deploy
+        run: |
+          set -euo pipefail
+          APP_DIR="$RUNNER_TEMP/glassbox_oci"
+          rm -rf "$APP_DIR" && mkdir -p "$APP_DIR/public"
+          cp package.json "$APP_DIR/package.json"
+          cp server.mjs "$APP_DIR/server.mjs"
+          cp public/index.html "$APP_DIR/public/index.html"
+          cd "$APP_DIR"
+          git init -q
+          git add -A
+          git -c user.name="Shipyard" -c user.email="shipyard@users.noreply.github.com" commit -qm "Build Glassbox oci-image-v1"
+          mscomputer plan --write --json
+          mscomputer build --dynamic
+          mscomputer deploy --name glassbox 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          URL=$(grep -oE 'https://[a-z0-9-]+\.ms\.computer' "$RUNNER_TEMP/deploy.log" | tail -1 || true)
+          DEP_ID=$(jq -r '.deployment.id // empty' .mscomputer/state/deploy.json 2>/dev/null || true)
+          [ -n "$DEP_ID" ] || DEP_ID=$(grep -oE 'dep_[0-9a-f]{8,}' "$RUNNER_TEMP/deploy.log" | tail -1 || true)
+          KIND=$(grep -oE '(oci-image-v1|static-site-v1)' "$RUNNER_TEMP/deploy.log" | tail -1 || echo "oci-image-v1")
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "dep_id=$DEP_ID" >> "$GITHUB_OUTPUT"
+          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Live on ms.computer ($KIND)::$URL"
+          printf '### Live on ms.computer (%s)\n%s\n' "$KIND" "$URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record deployment URL on GitHub
+        if: ${{ steps.deploy.outputs.url != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.deploy.outputs.url }}
+          DEP_ID: ${{ steps.deploy.outputs.dep_id }}
+        run: |
+          ID=$(jq -n --arg sha "$GITHUB_SHA" --arg dep "$DEP_ID" \
+            '{ref: $sha, environment: "ms-computer", auto_merge: false, required_contexts: [], production_environment: true, description: "Glassbox oci-image-v1 on ms.computer", payload: {ms_computer_deployment: $dep}}' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" -f state=success -f environment_url="$URL" > /dev/null
