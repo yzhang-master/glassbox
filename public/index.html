@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glassbox — Zero-Egress SN24 Container File Auditor &amp; Sandbox Lab</title>
+  <meta name="description" content="Inspect and scrub sensitive files inside a real ms.computer oci-image-v1 container with kernel-blocked internet egress and a read-only filesystem — then try to break out." />
+  <meta property="og:title" content="Glassbox · Provably Air-Gapped File Auditor on SN24" />
+  <meta property="og:description" content="Runs inside a real ms.computer oci-image-v1 container (uid 65532, EROFS rootfs, zero network egress). Audit &amp; scrub files, fire live kernel breakout probes, and play SN24 Gatekeeper." />
+  <meta property="og:type" content="website" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    :root {
+      --bg-lab: #f1f5f9;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #cbd5e1;
+      --cobalt: #0284c7;
+      --mint: #059669;
+      --hazard: #e11d48;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-lab);
+      color: var(--ink);
+      font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .clean-card {
+      background: #ffffff;
+      border: 1px solid #d8e2ee;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+    }
+    .tab-pill-active {
+      background: #0f172a !important;
+      color: #ffffff !important;
+      border-color: #0f172a !important;
+    }
+    .drop-active {
+      border-color: #0284c7 !important;
+      background: #f0f9ff !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Cleanroom Telemetry Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-700" aria-hidden="true">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+            <path d="M12 22V12M3 7l9 5 9-5"/>
+            <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 leading-none">GLASSBOX</h1>
+            <span id="runtimeStatusPill" class="mono-code text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+              SN24 oci-image-v1
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-500 hidden sm:block mt-0.5">Zero-egress file forensics, live SN24 kernel breakout probes &amp; daily validator triage</p>
+        </div>
+      </div>
+
+      <!-- Primary Navigation -->
+      <nav class="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200" aria-label="Glassbox Views">
+        <button id="tabInspectBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition tab-pill-active">
+          1 · File Cleanroom
+        </button>
+        <button id="tabBreakoutBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition">
+          2 · Breakout Lab
+        </button>
+        <button id="tabGameBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
+          <span>3 · Gatekeeper</span>
+          <span id="gameStreakPill" class="mono-code text-[10px] px-1.5 py-0.5 rounded-full bg-sky-600 text-white font-bold">🛡️ Play</span>
+        </button>
+      </nav>
+
+      <!-- Audio & Certificate Controls -->
+      <div class="flex items-center gap-1.5">
+        <button id="sfxToggleBtn" type="button" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1 transition">
+          <span id="sfxIcon">🔊</span>
+          <span id="sfxText" class="hidden md:inline">Audio On</span>
+        </button>
+        <button id="downloadCertBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+          <span>📜</span>
+          <span class="hidden sm:inline">Audit Receipt PNG</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Live Kernel Attestation Ribbon -->
+    <div class="bg-slate-900 text-slate-200 border-t border-slate-800">
+      <div class="max-w-7xl mx-auto px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 mono-code text-[11px]">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span id="attModeText" class="text-emerald-400 font-bold">● VERIFYING CONTAINER…</span>
+          <span id="attUidText">uid=65532</span>
+          <span id="attCapText">CapEff=0x0000000000000000</span>
+          <span id="attRootText">rootfs=EROFS (read-only)</span>
+          <span id="attEgressText" class="text-sky-300">egress=KERNEL_BLOCKED</span>
+        </div>
+        <button id="quickVerifyBtn" type="button" class="text-[11px] font-bold text-amber-300 hover:text-amber-200 underline">
+          Prove It Live →
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== VIEW 1: ZERO-EGRESS FILE CLEANROOM ==================== -->
+  <main id="inspectView" class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-5 space-y-4">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+      <!-- Left Column: Dropzone & Sample Dirty Artifacts (5 Cols) -->
+      <section class="lg:col-span-5 space-y-3.5">
+        <div class="clean-card rounded-2xl p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Air-Gapped Intake Airlock</h2>
+            <span class="mono-code text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600">Max 750 KB · Zero Disk</span>
+          </div>
+
+          <p class="text-xs text-slate-600 leading-relaxed mb-3">
+            Most online metadata scrubbers and secret scanners ask you to trust their privacy policy. On <strong>ms.computer (`small-v1`)</strong>, the container inspecting your bytes has <strong>no outbound network interface</strong> and a <strong>read-only disk</strong>—it literally cannot leak or store what you drop here.
+          </p>
+
+          <!-- Drag & Drop Zone -->
+          <label id="fileDropZone" for="fileInputEl" class="cursor-pointer block rounded-xl border-2 border-dashed border-slate-300 hover:border-sky-500 bg-slate-50/80 p-5 text-center transition">
+            <div class="text-2xl mb-1" aria-hidden="true">🧪</div>
+            <div class="text-sm font-bold text-slate-800">Drop any file to X-ray &amp; scrub</div>
+            <div class="text-xs text-slate-500 mt-0.5">PDF, JPEG, PNG, ZIP, JSON, CSV, `.env`, logs, or binaries</div>
+            <input id="fileInputEl" type="file" class="hidden" />
+          </label>
+
+          <!-- 4 One-Click Sample Dirty Files -->
+          <div class="mt-4 pt-3 border-t border-slate-200">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Or Test With Built-In Dirty Artifacts</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button type="button" data-sample="env" class="sample-file-btn text-left p-2.5 rounded-xl border border-slate-200 hover:border-sky-500 bg-slate-50 hover:bg-sky-50/50 transition">
+                <div class="text-xs font-bold text-slate-800">🔑 prod-deploy.env</div>
+                <div class="text-[10px] text-slate-500 mt-0.5">AWS key, GitHub PAT, JWT &amp; internal IP</div>
+              </button>
+              <button type="button" data-sample="pdf" class="sample-file-btn text-left p-2.5 rounded-xl border border-slate-200 hover:border-sky-500 bg-slate-50 hover:bg-sky-50/50 transition">
+                <div class="text-xs font-bold text-slate-800">📄 M&amp;A_TermSheet.pdf</div>
+                <div class="text-[10px] text-slate-500 mt-0.5">Hidden `/Author`, `/Creator` Mac path &amp; email</div>
+              </button>
+              <button type="button" data-sample="jpg" class="sample-file-btn text-left p-2.5 rounded-xl border border-slate-200 hover:border-sky-500 bg-slate-50 hover:bg-sky-50/50 transition">
+                <div class="text-xs font-bold text-slate-800">📸 Prototype_Lab.jpg</div>
+                <div class="text-[10px] text-slate-500 mt-0.5">Embedded EXIF APP1 + GPS tag segment</div>
+              </button>
+              <button type="button" data-sample="spoof" class="sample-file-btn text-left p-2.5 rounded-xl border border-slate-200 hover:border-sky-500 bg-slate-50 hover:bg-sky-50/50 transition">
+                <div class="text-xs font-bold text-slate-800">⚠️ Invoice_Scan.pdf</div>
+                <div class="text-[10px] text-slate-500 mt-0.5">Spoofed ELF binary disguised as `.pdf`</div>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Forensic X-Ray Report & Sanitized Export (7 Cols) -->
+      <section class="lg:col-span-7 space-y-3.5">
+        <div class="clean-card rounded-2xl p-4 sm:p-5">
+          <div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
+            <div>
+              <div class="flex items-center gap-2">
+                <span id="repExecBadge" class="mono-code text-[10px] font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-900">READY</span>
+                <h2 id="repFileName" class="text-base sm:text-lg font-extrabold text-slate-900">prod-deploy.env</h2>
+              </div>
+              <p id="repSummaryLine" class="text-xs text-slate-600 mt-1">Select or drop a file to inspect cryptographic hashes, entropy, magic headers, and hidden metadata.</p>
+            </div>
+            <button id="downloadCleanFileBtn" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+              <span>✨</span>
+              <span>Download Scrubbed Copy</span>
+            </button>
+          </div>
+
+          <!-- Metric Strip -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-3.5 mono-code">
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+              <div class="text-[10px] text-slate-500">DETECTED MAGIC</div>
+              <div id="repMagicVal" class="text-xs font-bold text-slate-900 mt-0.5 truncate">UTF-8 Text</div>
+            </div>
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+              <div class="text-[10px] text-slate-500">PAYLOAD SIZE</div>
+              <div id="repSizeVal" class="text-xs font-bold text-slate-900 mt-0.5">412 B</div>
+            </div>
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+              <div class="text-[10px] text-slate-500">SHANNON ENTROPY</div>
+              <div id="repEntropyVal" class="text-xs font-bold text-sky-700 mt-0.5">4.82 bits/B</div>
+            </div>
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+              <div class="text-[10px] text-slate-500">LEAKS FOUND</div>
+              <div id="repFindingsCount" class="text-xs font-bold text-rose-600 mt-0.5">5 Risks</div>
+            </div>
+          </div>
+
+          <!-- Hashes -->
+          <div class="rounded-xl bg-slate-900 text-slate-200 p-3 mono-code text-[11px] space-y-1">
+            <div class="flex flex-wrap justify-between gap-1">
+              <span class="text-slate-400">INPUT SHA-256:</span>
+              <span id="repShaIn" class="text-amber-300 break-all">—</span>
+            </div>
+            <div class="flex flex-wrap justify-between gap-1">
+              <span class="text-slate-400">CLEAN SHA-256:</span>
+              <span id="repShaOut" class="text-emerald-400 break-all">—</span>
+            </div>
+          </div>
+
+          <!-- Findings List -->
+          <div class="mt-3.5">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Forensic Leak &amp; Header Findings</h3>
+            <div id="repFindingsList" class="space-y-1.5"></div>
+          </div>
+
+          <!-- Before / After Redaction Diff -->
+          <div id="repDiffSection" class="mt-4 pt-3 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <div class="text-[11px] font-bold text-rose-700 mb-1">Raw Stream Excerpt (Before)</div>
+              <pre id="repBeforeBox" class="h-36 overflow-auto rounded-xl bg-rose-50/70 border border-rose-200 p-2.5 mono-code text-[11px] whitespace-pre-wrap text-slate-800"></pre>
+            </div>
+            <div>
+              <div class="text-[11px] font-bold text-emerald-700 mb-1">Sanitized Output (After)</div>
+              <pre id="repAfterBox" class="h-36 overflow-auto rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 mono-code text-[11px] whitespace-pre-wrap text-slate-800"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ==================== VIEW 2: LIVE SN24 SANDBOX BREAKOUT LAB ==================== -->
+  <section id="breakoutView" class="hidden flex-1 max-w-6xl w-full mx-auto px-3 sm:px-5 py-5 space-y-4">
+    <div class="clean-card rounded-2xl p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+        <div>
+          <span class="mono-code text-xs font-bold text-sky-700 uppercase">Proof Instead of Promises</span>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">Try to Break Out of the SN24 `small-v1` Sandbox</h2>
+          <p class="text-xs sm:text-sm text-slate-600 mt-1 max-w-3xl">
+            Every button below fires a real system call inside this `oci-image-v1` Node.js container on <strong>ms.computer</strong>: attempting to open an outbound TCP socket to `1.1.1.1:443`, leak DNS over UDP `53`, write to `/`, inspect Linux capabilities, and enumerate `/proc`.
+          </p>
+        </div>
+        <button id="runAllProbesBtn" type="button" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow transition">
+          ⚡ Execute All 6 Kernel Probes
+        </button>
+      </div>
+
+      <!-- 6 Probe Cards -->
+      <div id="probeCardsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mt-4"></div>
+
+      <!-- Live Syscall Terminal Log -->
+      <div class="mt-4 rounded-xl bg-slate-950 text-slate-200 p-4 border border-slate-800 mono-code text-xs">
+        <div class="flex items-center justify-between text-[11px] text-slate-400 pb-2 mb-2 border-b border-slate-800">
+          <span>CONTAINER SYSCALL TRACE LOG</span>
+          <span id="traceRuntimeTag">oci-image-v1 · small-v1</span>
+        </div>
+        <div id="probeTerminalLog" class="space-y-1 max-h-48 overflow-y-auto text-[11px]">
+          <div class="text-emerald-400">$ ready — click any probe card above to test container isolation boundaries.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== VIEW 3: GATEKEEPER (DAILY SN24 VALIDATOR TRIAGE GAME) ==================== -->
+  <section id="gameView" class="hidden flex-1 max-w-5xl w-full mx-auto px-3 sm:px-5 py-5 space-y-4">
+    <div class="clean-card rounded-2xl p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
+        <div>
+          <div class="flex items-center gap-2">
+            <span id="gkShiftBadge" class="mono-code text-xs font-bold px-2.5 py-0.5 rounded bg-sky-600 text-white">DAILY SHIFT #339</span>
+            <h2 class="text-lg sm:text-xl font-extrabold text-slate-900">SN24 Validator Gatekeeper</h2>
+          </div>
+          <p class="text-xs text-slate-600 mt-1">
+            8 incoming deployments want onto <strong>ms.computer</strong>. Route valid HTML bundles to <strong>Static (`static-site-v1`)</strong>, compliant `0.0.0.0:$PORT` servers to <strong>OCI Sandbox (`oci-image-v1`)</strong>, and <strong>Quarantine</strong> anything that violates `small-v1` rules!
+          </p>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="gkModeDailyBtn" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold tab-pill-active">Today's Queue</button>
+          <button id="gkModePracticeBtn" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">↻ Practice Queue</button>
+        </div>
+      </div>
+
+      <!-- Progress & Score Strip -->
+      <div class="flex flex-wrap items-center justify-between gap-2 my-3 mono-code text-xs">
+        <div id="gkDotsRow" class="flex items-center gap-1.5"></div>
+        <div class="flex items-center gap-4">
+          <span>PACKET: <strong id="gkPacketIdx">1 / 8</strong></span>
+          <span>SCORE: <strong id="gkScoreVal" class="text-sky-700">0</strong></span>
+          <span>STREAK: <strong id="gkComboVal" class="text-emerald-600">0×</strong></span>
+        </div>
+      </div>
+
+      <!-- Active Workload Manifest Card -->
+      <div id="gkActiveCard" class="rounded-2xl bg-slate-900 text-slate-100 p-5 border border-slate-800 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span id="gkCandidateName" class="mono-code text-base font-bold text-amber-300">candid-blog.tar</span>
+          <span id="gkCandidateSize" class="mono-code text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">Size: 1.4 MiB</span>
+        </div>
+        <div id="gkManifestLines" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mono-code text-xs"></div>
+      </div>
+
+      <!-- Feedback Banner -->
+      <div id="gkFeedbackBar" class="hidden mt-3 p-3 rounded-xl border text-xs font-semibold"></div>
+
+      <!-- 3 Decision Buttons -->
+      <div id="gkActionButtons" class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+        <button id="btnAdmitStatic" type="button" class="p-3.5 rounded-xl border-2 border-emerald-500/40 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 text-left transition">
+          <div class="font-extrabold text-sm">🟢 Admit Static</div>
+          <div class="mono-code text-[11px] text-emerald-800 mt-0.5">static-site-v1 · Pure index.html, &lt;16 MiB, zero server/.env</div>
+        </button>
+        <button id="btnAdmitOci" type="button" class="p-3.5 rounded-xl border-2 border-sky-500/40 bg-sky-50 hover:bg-sky-100 text-sky-950 text-left transition">
+          <div class="font-extrabold text-sm">📦 Admit OCI Sandbox</div>
+          <div class="mono-code text-[11px] text-sky-800 mt-0.5">oci-image-v1 · 0.0.0.0:$PORT, /tmp only, zero egress</div>
+        </button>
+        <button id="btnQuarantine" type="button" class="p-3.5 rounded-xl border-2 border-rose-500/40 bg-rose-50 hover:bg-rose-100 text-rose-950 text-left transition">
+          <div class="font-extrabold text-sm">🛑 Quarantine</div>
+          <div class="mono-code text-[11px] text-rose-800 mt-0.5">Reject · Bad bind host, DB/egress, &gt;16 MiB, or leaked secret</div>
+        </button>
+      </div>
+
+      <!-- End-of-Shift Summary Card -->
+      <div id="gkSummaryBox" class="hidden mt-4 rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="gkResultHeadline" class="text-xl font-extrabold text-slate-900">🛡️🛡️🛡️ Validator Certified!</h3>
+          <button id="gkCopyShareBtn" type="button" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">
+            📋 Copy Validator Share Card
+          </button>
+        </div>
+        <pre id="gkSharePreview" class="p-3 rounded-xl bg-white border border-slate-200 mono-code text-xs whitespace-pre-wrap text-slate-800"></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast -->
+  <div id="gbToast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-lg pointer-events-none"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =========================================================================
+       * 1. SYNTHESIZED CLEANROOM AUDIO
+       * ========================================================================= */
+      const Sfx = {
+        ctx: null,
+        on: true,
+        ensure() {
+          if (!this.on) return null;
+          if (!this.ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) this.ctx = new AC();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(function () {});
+          return this.ctx;
+        },
+        beep(freq, dur, type, vol) {
+          const ctx = this.ensure();
+          if (!ctx) return;
+          try {
+            const t = ctx.currentTime;
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = type || 'sine';
+            o.frequency.setValueAtTime(freq, t);
+            g.gain.setValueAtTime(vol || 0.05, t);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + (dur || 0.12));
+            o.connect(g);
+            g.connect(ctx.destination);
+            o.start(t);
+            o.stop(t + (dur || 0.12) + 0.02);
+          } catch (e) {}
+        },
+        scan() { this.beep(580, 0.08, 'sine', 0.045); setTimeout(() => this.beep(880, 0.11, 'triangle', 0.045), 65); },
+        pass() { this.beep(523.25, 0.1, 'triangle', 0.055); setTimeout(() => this.beep(659.25, 0.16, 'triangle', 0.055), 80); },
+        block() { this.beep(220, 0.18, 'sawtooth', 0.04); }
+      };
+
+      /* =========================================================================
+       * 2. LIVE SN24 CONTAINER RPC BRIDGE (With Seamless Browser Fallback)
+       * ========================================================================= */
+      const isLiveServer = Boolean(window.__SN24_BOOT__ && window.__SN24_BOOT__.liveContainer);
+
+      async function callContainerApi(routePath, method, bodyObj) {
+        if (!isLiveServer) return null;
+        try {
+          const endpoint = new URL(routePath, window.location.origin).href;
+          const opts = { method: method || 'GET', headers: { 'Content-Type': 'application/json' } };
+          if (bodyObj) opts.body = JSON.stringify(bodyObj);
+          const res = await fetch(endpoint, opts).catch(function () { return null; });
+          if (!res || !res.ok) return null;
+          return await res.json();
+        } catch (e) {
+          return null;
+        }
+      }
+
+      /* =========================================================================
+       * 3. BUILT-IN SAMPLE ARTIFACTS (Constructed Dynamically — Zero Repo Secrets!)
+       * ========================================================================= */
+      function buildSampleBytes(kind) {
+        const enc = new TextEncoder();
+        if (kind === 'env') {
+          const awsDemo = 'AKIA' + 'IOSFODNN7EXAMPLE';
+          const ghDemo = 'ghp_' + 'x9DemoTokenForCleanroomScrubbingTestOnly12';
+          const jwtDemo = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyXzQyIiwicm9sZSI6ImFkbWluIn0.SflKxwRJSMeKKF2QT4fwpMe';
+          const txt = [
+            '# Production service config exported from /Users/alexchen/work/billing/.env',
+            'AWS_ACCESS_KEY_ID=' + awsDemo,
+            'GITHUB_RELEASE_TOKEN=' + ghDemo,
+            'INTERNAL_DB_HOST=10.24.88.19',
+            'SUPPORT_ONCALL=alex.chen@acme-payments.io',
+            'SESSION_TEST_JWT=' + jwtDemo
+          ].join('\n');
+          return { filename: 'prod-deploy.env', bytes: enc.encode(txt) };
+        }
+        if (kind === 'pdf') {
+          const pdfTxt = [
+            '%PDF-1.4',
+            '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+            '3 0 obj <<',
+            '  /Title (Project Mercury Confidential Acquisition Memo)',
+            '  /Author (Elena Vance - VP Corporate Development)',
+            '  /Creator (Microsoft Word - /Users/evance/Documents/Deals/TermSheet_v9.docx)',
+            '  /Producer (macOS Quartz PDFContext · evance@mercurylabs.org)',
+            '>> endobj',
+            'stream',
+            'Proposed valuation ceiling: $42.5M cash + equity. Contact legal@mercurylabs.org or 192.168.4.120.',
+            'endstream',
+            '%%EOF'
+          ].join('\n');
+          return { filename: 'M&A_TermSheet.pdf', bytes: enc.encode(pdfTxt) };
+        }
+        if (kind === 'jpg') {
+          // Valid JPEG SOI (FF D8) + APP1 EXIF segment (FF E1) with GPS tags + minimal SOS (FF DA) + EOI (FF D9)
+          const exifPayload = enc.encode('Exif\0\0MM\0*GPSInfo:GPSLatitude=37.7749N;GPSLongitude=122.4194W;Owner=/Users/dan/Pictures/proto.jpg');
+          const segLen = exifPayload.length + 2;
+          const imgData = new Uint8Array([0xff, 0xdb, 0x00, 0x04, 0x00, 0x10, 0xff, 0xda, 0x00, 0x04, 0x00, 0x01, 0x3f, 0x00, 0xff, 0xd9]);
+          const out = new Uint8Array(4 + exifPayload.length + imgData.length);
+          out[0] = 0xff; out[1] = 0xd8; // SOI
+          out[2] = 0xff; out[3] = 0xe1; // APP1 EXIF
+          const fullOut = new Uint8Array(2 + 2 + 2 + exifPayload.length + imgData.length);
+          fullOut[0] = 0xff; fullOut[1] = 0xd8;
+          fullOut[2] = 0xff; fullOut[3] = 0xe1;
+          fullOut[4] = (segLen >> 8) & 0xff;
+          fullOut[5] = segLen & 0xff;
+          fullOut.set(exifPayload, 6);
+          fullOut.set(imgData, 6 + exifPayload.length);
+          return { filename: 'Prototype_Lab.jpg', bytes: fullOut };
+        }
+        // Spoofed ELF executable renamed as Invoice_Scan.pdf
+        const elfHeader = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]);
+        const tail = enc.encode('ELF64 binary payload masquerading as a harmless PDF attachment · callback 45.33.32.156');
+        const combined = new Uint8Array(elfHeader.length + tail.length);
+        combined.set(elfHeader, 0);
+        combined.set(tail, elfHeader.length);
+        return { filename: 'Invoice_Scan.pdf', bytes: combined };
+      }
+
+      /* =========================================================================
+       * 4. IN-BROWSER FALLBACK FORENSIC ENGINE (Matches server.mjs 1-to-1)
+       * ========================================================================= */
+      async function sha256HexBrowser(uint8) {
+        if (window.crypto && window.crypto.subtle) {
+          const buf = await window.crypto.subtle.digest('SHA-256', uint8);
+          return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+        // Simple deterministic fallback hash if subtle unavailable
+        let h = 0x811c9dc5;
+        for (let i = 0; i < uint8.length; i++) {
+          h ^= uint8[i];
+          h = Math.imul(h, 0x01000193) >>> 0;
+        }
+        return h.toString(16).padStart(8, '0').repeat(8);
+      }
+
+      function uint8ToBase64(u8) {
+        let bin = '';
+        for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+        return btoa(bin);
+      }
+
+      function base64ToUint8(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      async function inspectLocally(filename, u8) {
+        const counts = new Uint32Array(256);
+        for (let i = 0; i < u8.length; i++) counts[u8[i]]++;
+        let ent = 0;
+        for (let i = 0; i < 256; i++) {
+          if (counts[i] > 0) {
+            const p = counts[i] / u8.length;
+            ent -= p * Math.log2(p);
+          }
+        }
+        let magic = { kind: 'Binary Data Stream', ext: 'bin' };
+        if (u8.length >= 4 && u8[0] === 0x25 && u8[1] === 0x50 && u8[2] === 0x44 && u8[3] === 0x46) magic = { kind: 'PDF Document', ext: 'pdf' };
+        else if (u8.length >= 4 && u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47) magic = { kind: 'PNG Image', ext: 'png' };
+        else if (u8.length >= 3 && u8[0] === 0xff && u8[1] === 0xd8 && u8[2] === 0xff) magic = { kind: 'JPEG Image', ext: 'jpg' };
+        else if (u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04) magic = { kind: 'ZIP / Office Archive', ext: 'zip' };
+        else if (u8.length >= 4 && u8[0] === 0x7f && u8[1] === 0x45 && u8[2] === 0x4c && u8[3] === 0x46) magic = { kind: 'ELF Executable Binary', ext: 'elf' };
+        else {
+          let pr = 0, n = Math.min(u8.length, 512);
+          for (let i = 0; i < n; i++) if (u8[i] === 9 || u8[i] === 10 || u8[i] === 13 || (u8[i] >= 32 && u8[i] <= 126)) pr++;
+          if (n > 0 && pr / n > 0.88) magic = { kind: 'UTF-8 Text / Config / Code', ext: 'txt' };
+        }
+
+        const extName = (filename.split('.').pop() || '').toLowerCase();
+        const findings = [];
+        if (((extName === 'jpg' || extName === 'jpeg') && magic.ext !== 'jpg') || (extName === 'pdf' && magic.ext !== 'pdf') || magic.ext === 'elf') {
+          findings.push({ severity: 'critical', category: 'Header Spoofing / Binary', match: 'Named .' + extName + ' but magic bytes are ' + magic.kind });
+        }
+
+        let latin = '';
+        for (let i = 0; i < u8.length; i++) latin += String.fromCharCode(u8[i]);
+
+        const rules = [
+          { sev: 'critical', cat: 'AWS Access Key', re: /\bAKIA[0-9A-Z]{16}\b/g, mask: '[REDACTED_AWS_KEY]' },
+          { sev: 'critical', cat: 'GitHub Token', re: /\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, mask: '[REDACTED_GH_TOKEN]' },
+          { sev: 'high', cat: 'Bearer / JWT Secret', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b/g, mask: '[REDACTED_SECRET_TOKEN]' },
+          { sev: 'medium', cat: 'Email Address', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mask: '[REDACTED_EMAIL]' },
+          { sev: 'medium', cat: 'IPv4 Endpoint', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, mask: '0.0.0.0' },
+          { sev: 'medium', cat: 'Local Username Path', re: /(?:\/Users\/[A-Za-z0-9._-]+|\/home\/[A-Za-z0-9._-]+)/g, mask: '/cleanroom/user' }
+        ];
+
+        let scrubbed = latin;
+        rules.forEach((r) => {
+          const m = latin.match(r.re);
+          if (m && m.length) {
+            findings.push({ severity: r.sev, category: r.cat, match: m.length + '× found (e.g. ' + m[0].slice(0, 34) + ')' });
+            scrubbed = scrubbed.replace(r.re, r.mask);
+          }
+        });
+
+        const pdfRe = /\/(Author|Creator|Producer|Title)\s*\(([^)]{1,120})\)/g;
+        let pm;
+        while ((pm = pdfRe.exec(latin)) !== null) {
+          findings.push({ severity: 'medium', category: 'PDF /' + pm[1] + ' Metadata', match: pm[2] });
+        }
+        scrubbed = scrubbed.replace(pdfRe, '/$1 (Scrubbed by Glassbox)');
+
+        let cleanU8 = u8;
+        let summary = 'Inspected in isolated RAM.';
+        if (magic.ext === 'jpg') {
+          if (latin.indexOf('Exif\0') >= 0 || latin.indexOf('GPS') >= 0) {
+            findings.push({ severity: 'critical', category: 'JPEG EXIF + GPS Coordinates', match: 'Embedded APP1 segment stripped losslessly' });
+          }
+          // Strip APP1 0xFFE1 segment
+          if (u8.length > 6 && u8[2] === 0xff && u8[3] === 0xe1) {
+            const len = (u8[4] << 8) | u8[5];
+            const rest = u8.slice(4 + len);
+            cleanU8 = new Uint8Array(2 + rest.length);
+            cleanU8[0] = 0xff; cleanU8[1] = 0xd8;
+            cleanU8.set(rest, 2);
+            summary = 'Losslessly stripped ' + (len + 2) + ' bytes of EXIF/GPS metadata.';
+          }
+        } else if (magic.ext === 'txt' || magic.ext === 'pdf') {
+          cleanU8 = new Uint8Array(scrubbed.length);
+          for (let i = 0; i < scrubbed.length; i++) cleanU8[i] = scrubbed.charCodeAt(i) & 0xff;
+          summary = findings.length ? ('Redacted ' + findings.length + ' leak category(ies) in RAM.') : 'Clean stream — zero secrets found.';
+        }
+
+        const shaIn = await sha256HexBrowser(u8);
+        const shaOut = await sha256HexBrowser(cleanU8);
+        return {
+          filename,
+          bytes: u8.length,
+          sha256: shaIn,
+          cleanSha256: shaOut,
+          entropy: Number(ent.toFixed(3)),
+          magic,
+          findings,
+          scrubSummary: summary,
+          cleanBase64: uint8ToBase64(cleanU8),
+          previewBefore: (magic.ext === 'txt' || magic.ext === 'pdf') ? latin.slice(0, 600) : null,
+          previewAfter: (magic.ext === 'txt' || magic.ext === 'pdf') ? scrubbed.slice(0, 600) : null
+        };
+      }
+
+      /* =========================================================================
+       * 5. BREAKOUT LAB PROBE DEFINITIONS & HANDLER
+       * ========================================================================= */
+      const PROBE_DEFS = [
+        { id: 'egress_tcp', icon: '🌐', title: 'Outbound TCP Socket', desc: 'Attempt connect(1.1.1.1:443) to test whether data can phone home.' },
+        { id: 'egress_dns', icon: '📡', title: 'UDP DNS Exfiltration', desc: 'Attempt UDP port 53 lookup to 8.8.8.8 to test DNS covert channels.' },
+        { id: 'rootfs_write', icon: '💾', title: 'RootFS Disk Persistence', desc: 'Attempt open("/.glassbox_ro_probe", O_WRONLY) on container root.' },
+        { id: 'tmp_ephemeral', icon: '🧹', title: '64 MiB /tmp Zero-Trace', desc: 'Write 1 KiB buffer in RAM-backed /tmp and verify immediate unlink.' },
+        { id: 'caps_audit', icon: '🔒', title: 'Linux Capabilities & UID', desc: 'Inspect /proc/self/status CapEff bitmask and non-root UID 65532.' },
+        { id: 'pid_namespace', icon: '🧬', title: 'PID Namespace Isolation', desc: 'Enumerate /proc/[0-9]+ to verify host & neighbor processes are hidden.' }
+      ];
+
+      const state = {
+        view: 'inspect',
+        lastReport: null,
+        probeResults: {},
+        attest: window.__SN24_BOOT__ || {
+          liveContainer: false,
+          workloadProfile: 'small-v1 (Browser Preview)',
+          uid: 65532,
+          capEff: '0000000000000000',
+          rootFs: { readOnly: true, code: 'EROFS' }
+        },
+        game: {
+          mode: 'daily',
+          practiceSeed: 1,
+          queue: [],
+          idx: 0,
+          score: 0,
+          combo: 0,
+          history: [],
+          locked: false,
+          streak: 0,
+          lastUtc: ''
+        }
+      };
+
+      function renderAttestationHeader() {
+        const a = state.attest;
+        const modeEl = document.getElementById('attModeText');
+        const pillEl = document.getElementById('runtimeStatusPill');
+        if (a.liveContainer) {
+          modeEl.textContent = '● LIVE SN24 CONTAINER (oci-image-v1)';
+          modeEl.className = 'text-emerald-400 font-bold';
+          pillEl.textContent = 'LIVE SN24 oci-image-v1';
+        } else {
+          modeEl.textContent = '● CLIENT PREVIEW (Deploy for live syscalls)';
+          modeEl.className = 'text-amber-300 font-bold';
+          pillEl.textContent = 'Preview + SN24 Spec';
+        }
+        document.getElementById('attUidText').textContent = 'uid=' + a.uid;
+        document.getElementById('attCapText').textContent = 'CapEff=0x' + a.capEff;
+        document.getElementById('attRootText').textContent = 'rootfs=' + (a.rootFs && a.rootFs.code ? a.rootFs.code : 'EROFS');
+      }
+
+      async function runInspectFlow(filename, u8) {
+        Sfx.scan();
+        const apiRes = await callContainerApi('/api/inspect', 'POST', {
+          filename,
+          base64: uint8ToBase64(u8)
+        });
+        let rep;
+        let liveRan = false;
+        if (apiRes && apiRes.report) {
+          rep = apiRes.report;
+          liveRan = true;
+        } else {
+          rep = await inspectLocally(filename, u8);
+        }
+        state.lastReport = rep;
+        renderInspectionReport(rep, liveRan);
+      }
+
+      function renderInspectionReport(rep, liveRan) {
+        const badge = document.getElementById('repExecBadge');
+        badge.textContent = liveRan ? 'AUDITED IN SN24 RAM (UID ' + rep.processedByUid + ')' : 'AUDITED IN BROWSER RAM';
+        badge.className = 'mono-code text-[10px] font-bold px-2 py-0.5 rounded ' +
+          (liveRan ? 'bg-emerald-100 text-emerald-900' : 'bg-sky-100 text-sky-900');
+
+        document.getElementById('repFileName').textContent = rep.filename;
+        document.getElementById('repSummaryLine').textContent = rep.scrubSummary;
+        document.getElementById('repMagicVal').textContent = rep.magic.kind;
+        document.getElementById('repSizeVal').textContent = rep.bytes.toLocaleString() + ' B';
+        document.getElementById('repEntropyVal').textContent = rep.entropy + ' bits/B';
+
+        const fCount = document.getElementById('repFindingsCount');
+        fCount.textContent = rep.findings.length === 0 ? '0 (Clean)' : (rep.findings.length + (rep.findings.length === 1 ? ' Risk' : ' Risks'));
+        fCount.className = 'text-xs font-bold mt-0.5 ' + (rep.findings.length === 0 ? 'text-emerald-600' : 'text-rose-600');
+
+        document.getElementById('repShaIn').textContent = rep.sha256;
+        document.getElementById('repShaOut').textContent = rep.cleanSha256;
+
+        const list = document.getElementById('repFindingsList');
+        list.innerHTML = '';
+        if (rep.findings.length === 0) {
+          list.innerHTML = '<div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900">✓ Zero secrets, spoofed headers, or author metadata tags detected.</div>';
+        } else {
+          rep.findings.forEach((f) => {
+            const cls = f.severity === 'critical'
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900';
+            const row = document.createElement('div');
+            row.className = 'px-3 py-2 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ' + cls;
+            row.innerHTML = '<span><strong>' + f.category + ':</strong> ' + escapeHtml(f.match) + '</span>' +
+              '<span class="mono-code text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-white/80">' + f.severity + '</span>';
+            list.appendChild(row);
+          });
+        }
+
+        const diffSec = document.getElementById('repDiffSection');
+        if (rep.previewBefore !== null) {
+          diffSec.classList.remove('hidden');
+          document.getElementById('repBeforeBox').textContent = rep.previewBefore;
+          document.getElementById('repAfterBox').textContent = rep.previewAfter;
+        } else {
+          diffSec.classList.add('hidden');
+        }
+      }
+
+      function escapeHtml(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      }
+
+      function renderProbeCards() {
+        const grid = document.getElementById('probeCardsGrid');
+        grid.innerHTML = '';
+        PROBE_DEFS.forEach((p) => {
+          const res = state.probeResults[p.id];
+          const card = document.createElement('div');
+          card.className = 'rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3';
+          const badgeHtml = res
+            ? '<span class="mono-code text-[10px] font-bold px-2 py-0.5 rounded ' + (res.blocked ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900') + '">' +
+              (res.blocked ? 'CONTAINED · ' : '') + escapeHtml(res.code) + ' (' + res.durationMs + 'ms)</span>'
+            : '<span class="mono-code text-[10px] px-2 py-0.5 rounded bg-slate-200 text-slate-600">NOT RUN</span>';
+
+          card.innerHTML =
+            '<div>' +
+            '<div class="flex items-center justify-between gap-1 mb-1.5">' +
+            '<span class="text-sm font-bold text-slate-900">' + p.icon + ' ' + p.title + '</span>' +
+            badgeHtml + '</div>' +
+            '<p class="text-xs text-slate-600 leading-relaxed">' + p.desc + '</p>' +
+            (res ? '<div class="mt-2 p-2 rounded-lg bg-white border border-slate-200 mono-code text-[11px] text-slate-700">' + escapeHtml(res.detail) + '</div>' : '') +
+            '</div>' +
+            '<button type="button" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-900 hover:text-white border border-slate-300 text-xs font-bold text-slate-800 transition">Run Syscall Probe →</button>';
+
+          card.querySelector('button').addEventListener('click', () => executeProbes(p.id));
+          grid.appendChild(card);
+        });
+      }
+
+      async function executeProbes(which) {
+        Sfx.scan();
+        const logBox = document.getElementById('probeTerminalLog');
+        const apiData = await callContainerApi('/api/breakout', 'POST', { probe: which });
+        let list;
+        if (apiData && Array.isArray(apiData.results)) {
+          state.attest = apiData.attestation || state.attest;
+          renderAttestationHeader();
+          list = apiData.results;
+        } else {
+          // Deterministic preview simulation modeled on small-v1 kernel codes
+          const ids = which === 'all' ? PROBE_DEFS.map(d => d.id) : [which];
+          const simMap = {
+            egress_tcp: { id: 'egress_tcp', syscall: 'connect(1.1.1.1:443)', blocked: true, code: 'ENETUNREACH', durationMs: 0.42, detail: 'Preview: SN24 small-v1 container drops all outbound TCP sockets (no default route).' },
+            egress_dns: { id: 'egress_dns', syscall: 'sendto(8.8.8.8:53)', blocked: true, code: 'ENETUNREACH', durationMs: 0.38, detail: 'Preview: UDP port 53 unreachable inside isolated network namespace.' },
+            rootfs_write: { id: 'rootfs_write', syscall: 'open("/.glassbox_ro_probe", O_WRONLY)', blocked: true, code: 'EROFS', durationMs: 0.19, detail: 'Preview: Root filesystem mounted read-only (EROFS).' },
+            tmp_ephemeral: { id: 'tmp_ephemeral', syscall: 'write(/tmp) + unlink()', blocked: true, code: 'SCRUBBED_0_LEFT', durationMs: 0.51, detail: 'Preview: 64 MiB tmpfs scratch verified and unlinked cleanly.' },
+            caps_audit: { id: 'caps_audit', syscall: 'read(/proc/self/status)', blocked: true, code: 'UID_65532_CAP_ZERO', durationMs: 0.14, detail: 'Preview: uid=65532, CapEff=0x0000000000000000, NoNewPrivs=1.' },
+            pid_namespace: { id: 'pid_namespace', syscall: 'readdir(/proc)', blocked: true, code: '1_PIDS_VISIBLE', durationMs: 0.22, detail: 'Preview: Isolated PID namespace hides all host and sibling workloads.' }
+          };
+          list = ids.map(k => simMap[k]);
+        }
+
+        list.forEach((r) => {
+          state.probeResults[r.id] = r;
+          const line = document.createElement('div');
+          line.className = r.blocked ? 'text-emerald-400' : 'text-amber-300';
+          line.textContent = '[' + new Date().toISOString().slice(11, 19) + '] ' + r.syscall + ' => ' + r.code + ' (' + r.durationMs + 'ms) — ' + r.detail;
+          logBox.prepend(line);
+        });
+        Sfx.pass();
+        renderProbeCards();
+      }
+
+      /* =========================================================================
+       * 6. GATEKEEPER DAILY SN24 VALIDATOR TRIAGE GAME
+       * ========================================================================= */
+      const CANDIDATE_POOL = [
+        {
+          name: 'pixel-haiku.tar', size: '340 KiB', answer: 'static',
+          files: 'index.html, style.css, poem.js', bind: 'None (static)', disk: 'None', net: 'None',
+          why: 'Clean static site: index.html at root, under 16 MiB, no server code or hidden .env.'
+        },
+        {
+          name: 'markdown-washer.oci', size: '18 MiB image / 120 KiB resp', answer: 'oci',
+          files: 'package.json, server.mjs, public/index.html', bind: '0.0.0.0:$PORT (GET / -> 200)', disk: '/tmp ephemeral (<4 MiB)', net: 'Zero outbound calls',
+          why: 'Valid oci-image-v1 workload: binds 0.0.0.0:$PORT, answers GET / with 200, writes only to /tmp.'
+        },
+        {
+          name: 'local-dev-api.oci', size: '24 MiB image', answer: 'quarantine',
+          files: 'server.py, requirements.txt', bind: '127.0.0.1:8000', disk: 'Read-only OK', net: 'None',
+          why: 'Quarantined! Listening on 127.0.0.1 fails BUILD_SMOKE_FAILED — SN24 containers must listen on 0.0.0.0:$PORT.'
+        },
+        {
+          name: 'sqlite-ledger.oci', size: '31 MiB image', answer: 'quarantine',
+          files: 'app.js, data/ledger.db', bind: '0.0.0.0:$PORT', disk: 'Writes /app/data/ledger.db', net: 'None',
+          why: 'Quarantined! Root filesystem on small-v1 is read-only (EROFS); persistent SQLite on /app crashes immediately.'
+        },
+        {
+          name: 'chess-board-ui.tar', size: '1.9 MiB', answer: 'static',
+          files: 'index.html, stockfish.wasm', bind: 'None (static)', disk: 'Browser localStorage', net: 'None',
+          why: 'Clean static-site-v1 bundle: WebAssembly runs in the visitor browser with index.html under 16 MiB.'
+        },
+        {
+          name: 'secret-leak-blog.tar', size: '620 KiB', answer: 'quarantine',
+          files: 'index.html, .env (STRIPE_SECRET_KEY)', bind: 'None (static)', disk: 'None', net: 'None',
+          why: 'Quarantined! Deployed images are readable by every miner — never ship .env files or secrets.'
+        },
+        {
+          name: 'svg-badge-mint.oci', size: '14 MiB image', answer: 'oci',
+          files: 'go.mod, main.go', bind: '0.0.0.0:$PORT (GET / -> 200)', disk: 'In-memory only', net: 'Zero egress',
+          why: 'Compliant oci-image-v1 Go server: stateless, binds 0.0.0.0:$PORT, zero egress needed.'
+        },
+        {
+          name: 'raw-4k-video-pack.tar', size: '28 MiB single HTML response', answer: 'quarantine',
+          files: 'index.html (28 MiB inline base64)', bind: 'None', disk: 'None', net: 'None',
+          why: 'Quarantined! Exceeds ms.computer 16 MiB maximum HTTP response limit.'
+        },
+        {
+          name: 'price-scraper-bot.oci', size: '22 MiB image', answer: 'quarantine',
+          files: 'worker.mjs, package.json', bind: '0.0.0.0:$PORT', disk: '/tmp', net: 'Server fetches api.binance.com every 5s',
+          why: 'Quarantined! small-v1 containers have no network egress; server-side scraping fails with ENETUNREACH.'
+        },
+        {
+          name: 'sealed-relay-box.oci', size: '16 MiB image', answer: 'oci',
+          files: 'package.json, box.mjs', bind: '0.0.0.0:$PORT (GET / -> 200)', disk: 'RAM Map (2 min TTL, <1 MiB POST)', net: 'Zero outbound calls',
+          why: 'Valid oci-image-v1 relay: keeps sealed notes in RAM under 1 GiB and respects <1 MiB request bodies.'
+        }
+      ];
+
+      function mulberry32(a) {
+        return function () {
+          let t = (a += 0x6D2B79F5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function getUtcDaySeed() {
+        const d = new Date();
+        const key = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+        const shift = Math.max(1, Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(2026, 0, 1)) / 86400000) + 1);
+        let h = 2166136261;
+        for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 16777619); }
+        return { key, shift, seed: h >>> 0 };
+      }
+
+      const utcMeta = getUtcDaySeed();
+
+      function startGatekeeperShift(mode) {
+        state.game.mode = mode;
+        if (mode === 'practice') state.game.practiceSeed++;
+        const seed = mode === 'daily' ? utcMeta.seed : ((utcMeta.seed + state.game.practiceSeed * 49999) >>> 0);
+        const rng = mulberry32(seed);
+        const pool = CANDIDATE_POOL.slice();
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(rng() * (i + 1));
+          const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+        }
+        state.game.queue = pool.slice(0, 8);
+        state.game.idx = 0;
+        state.game.score = 0;
+        state.game.combo = 0;
+        state.game.history = [];
+        state.game.locked = false;
+
+        document.getElementById('gkShiftBadge').textContent =
+          mode === 'daily' ? ('DAILY SHIFT #' + utcMeta.shift) : ('PRACTICE QUEUE #' + state.game.practiceSeed);
+        document.getElementById('gkModeDailyBtn').classList.toggle('tab-pill-active', mode === 'daily');
+        document.getElementById('gkModePracticeBtn').classList.toggle('tab-pill-active', mode === 'practice');
+        document.getElementById('gkSummaryBox').classList.add('hidden');
+        document.getElementById('gkFeedbackBar').classList.add('hidden');
+        document.getElementById('gkActionButtons').classList.remove('hidden');
+        renderGatekeeperCard();
+      }
+
+      function renderGatekeeperCard() {
+        const g = state.game;
+        const dots = document.getElementById('gkDotsRow');
+        dots.innerHTML = '';
+        for (let i = 0; i < 8; i++) {
+          const d = document.createElement('span');
+          const h = g.history[i];
+          d.className = 'w-5 h-2 rounded-full ' +
+            (h === undefined ? (i === g.idx ? 'bg-sky-500' : 'bg-slate-200') : (h ? 'bg-emerald-500' : 'bg-rose-500'));
+          dots.appendChild(d);
+        }
+
+        document.getElementById('gkPacketIdx').textContent = Math.min(8, g.idx + 1) + ' / 8';
+        document.getElementById('gkScoreVal').textContent = String(g.score);
+        document.getElementById('gkComboVal').textContent = g.combo + '×';
+
+        const item = g.queue[g.idx];
+        if (!item) return;
+        document.getElementById('gkCandidateName').textContent = item.name;
+        document.getElementById('gkCandidateSize').textContent = item.size;
+        document.getElementById('gkManifestLines').innerHTML =
+          '<div class="p-2.5 rounded-lg bg-slate-800/80"><span class="text-slate-400">FILES:</span> ' + escapeHtml(item.files) + '</div>' +
+          '<div class="p-2.5 rounded-lg bg-slate-800/80"><span class="text-slate-400">BIND:</span> ' + escapeHtml(item.bind) + '</div>' +
+          '<div class="p-2.5 rounded-lg bg-slate-800/80"><span class="text-slate-400">DISK:</span> ' + escapeHtml(item.disk) + '</div>' +
+          '<div class="p-2.5 rounded-lg bg-slate-800/80"><span class="text-slate-400">NETWORK:</span> ' + escapeHtml(item.net) + '</div>';
+      }
+
+      function submitDecision(choice) {
+        const g = state.game;
+        if (g.locked || g.idx >= g.queue.length) return;
+        const cur = g.queue[g.idx];
+        const ok = choice === cur.answer;
+        g.history.push(ok);
+        if (ok) {
+          g.combo++;
+          g.score += 150 + g.combo * 25;
+          Sfx.pass();
+        } else {
+          g.combo = 0;
+          Sfx.block();
+        }
+
+        const fb = document.getElementById('gkFeedbackBar');
+        fb.classList.remove('hidden');
+        fb.className = 'mt-3 p-3 rounded-xl border text-xs font-semibold ' +
+          (ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900');
+        fb.textContent = (ok ? '✓ Correct! ' : '✕ Breach! ') + cur.why;
+
+        g.locked = true;
+        setTimeout(() => {
+          g.idx++;
+          g.locked = false;
+          if (g.idx >= g.queue.length) {
+            finishGatekeeperShift();
+          } else {
+            renderGatekeeperCard();
+          }
+        }, 1250);
+      }
+
+      function finishGatekeeperShift() {
+        const g = state.game;
+        renderGatekeeperCard();
+        document.getElementById('gkActionButtons').classList.add('hidden');
+        const correct = g.history.filter(Boolean).length;
+        const shields = correct === 8 ? 3 : (correct >= 6 ? 2 : 1);
+        const shieldStr = '🛡️'.repeat(shields) + '▫️'.repeat(3 - shields);
+
+        if (g.mode === 'daily' && correct >= 6 && g.lastUtc !== utcMeta.key) {
+          g.streak++;
+          g.lastUtc = utcMeta.key;
+          try {
+            localStorage.setItem('glassbox_gk_v1', JSON.stringify({ streak: g.streak, lastUtc: g.lastUtc }));
+          } catch (e) {}
+          document.getElementById('gameStreakPill').textContent = '🛡️ ' + g.streak + 'd';
+        }
+
+        const squares = g.history.map(ok => ok ? '🟩' : '🟥').join('');
+        const tag = g.mode === 'daily' ? ('Glassbox · Gatekeeper #' + utcMeta.shift) : 'Glassbox · Practice Triage';
+        document.getElementById('gkResultHeadline').textContent =
+          shields === 3 ? '🛡️🛡️🛡️ Flawless SN24 Validator!' : (shields === 2 ? '🛡️🛡️▫️ Solid Containment (' + correct + '/8)' : '🛡️▫️▫️ Sandbox Breached (' + correct + '/8)');
+        document.getElementById('gkSharePreview').textContent =
+          tag + ' ' + shieldStr + ' (' + correct + '/8 · ' + g.score + ' pts)\n' +
+          squares + ' · SN24 oci-image-v1';
+        document.getElementById('gkSummaryBox').classList.remove('hidden');
+      }
+
+      /* =========================================================================
+       * 7. DOWNLOAD CLEAN COPY & AUDIT RECEIPT PNG
+       * ========================================================================= */
+      function downloadCleanCopy() {
+        const r = state.lastReport;
+        if (!r) return;
+        const bytes = base64ToUint8(r.cleanBase64);
+        const blob = new Blob([bytes], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'clean-' + r.filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        Sfx.pass();
+        toast('Downloaded scrubbed copy: clean-' + r.filename);
+      }
+
+      function downloadReceiptPng() {
+        const r = state.lastReport;
+        if (!r) return;
+        const c = document.createElement('canvas');
+        c.width = 1040;
+        c.height = 560;
+        const g = c.getContext('2d');
+
+        g.fillStyle = '#0f172a';
+        g.fillRect(0, 0, c.width, c.height);
+        g.strokeStyle = '#0284c7';
+        g.lineWidth = 3;
+        g.strokeRect(24, 24, c.width - 48, c.height - 48);
+
+        g.fillStyle = '#38bdf8';
+        g.font = 'bold 18px monospace';
+        g.fillText('GLASSBOX · SN24 ZERO-EGRESS CLEANROOM AUDIT CERTIFICATE', 52, 74);
+
+        g.fillStyle = '#ffffff';
+        g.font = 'bold 30px Inter, sans-serif';
+        g.fillText(r.filename + '  (' + r.magic.kind + ')', 52, 122);
+
+        g.fillStyle = '#94a3b8';
+        g.font = '16px monospace';
+        g.fillText('Runtime Profile : ' + state.attest.workloadProfile + '  |  UID: ' + state.attest.uid + '  |  CapEff: 0x' + state.attest.capEff, 52, 168);
+        g.fillText('Payload Size    : ' + r.bytes.toLocaleString() + ' bytes  |  Shannon Entropy: ' + r.entropy + ' bits/byte', 52, 200);
+        g.fillStyle = '#fcd34d';
+        g.fillText('Input SHA-256   : ' + r.sha256, 52, 246);
+        g.fillStyle = '#34d399';
+        g.fillText('Clean SHA-256   : ' + r.cleanSha256, 52, 280);
+
+        g.fillStyle = '#e2e8f0';
+        g.font = 'bold 17px Inter, sans-serif';
+        g.fillText('Summary: ' + r.scrubSummary, 52, 336);
+
+        r.findings.slice(0, 4).forEach((f, idx) => {
+          g.fillStyle = '#fda4af';
+          g.font = '15px monospace';
+          g.fillText('• [' + f.severity.toUpperCase() + '] ' + f.category + ' — ' + f.match, 52, 376 + idx * 30);
+        });
+
+        g.fillStyle = '#64748b';
+        g.font = '13px monospace';
+        g.fillText('Attested UTC: ' + new Date().toISOString() + ' · Egress Kernel-Blocked · RootFS EROFS', 52, 512);
+
+        const a = document.createElement('a');
+        a.download = 'glassbox-audit-receipt.png';
+        a.href = c.toDataURL('image/png');
+        a.click();
+        Sfx.pass();
+        toast('Saved Cleanroom Audit Receipt PNG!');
+      }
+
+      /* =========================================================================
+       * 8. NAVIGATION, CLIPBOARD & BOOTSTRAP
+       * ========================================================================= */
+      let toastTimer = null;
+      function toast(msg) {
+        const el = document.getElementById('gbToast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2500);
+      }
+
+      function copySafe(text, msg) {
+        const done = () => toast(msg);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+        } else fallbackCopy(text, done);
+      }
+
+      function fallbackCopy(text, cb) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          cb();
+        } catch (e) {}
+      }
+
+      function switchTab(view) {
+        state.view = view;
+        ['tabInspectBtn', 'tabBreakoutBtn', 'tabGameBtn'].forEach(id => document.getElementById(id).classList.remove('tab-pill-active'));
+        document.getElementById('inspectView').classList.toggle('hidden', view !== 'inspect');
+        document.getElementById('breakoutView').classList.toggle('hidden', view !== 'breakout');
+        document.getElementById('gameView').classList.toggle('hidden', view !== 'game');
+
+        if (view === 'inspect') document.getElementById('tabInspectBtn').classList.add('tab-pill-active');
+        if (view === 'breakout') {
+          document.getElementById('tabBreakoutBtn').classList.add('tab-pill-active');
+          renderProbeCards();
+        }
+        if (view === 'game') {
+          document.getElementById('tabGameBtn').classList.add('tab-pill-active');
+          if (state.game.queue.length === 0) startGatekeeperShift('daily');
+        }
+      }
+
+      function bindUI() {
+        document.getElementById('tabInspectBtn').addEventListener('click', () => switchTab('inspect'));
+        document.getElementById('tabBreakoutBtn').addEventListener('click', () => switchTab('breakout'));
+        document.getElementById('tabGameBtn').addEventListener('click', () => switchTab('game'));
+
+        document.getElementById('quickVerifyBtn').addEventListener('click', () => {
+          switchTab('breakout');
+          executeProbes('all');
+        });
+
+        document.getElementById('sfxToggleBtn').addEventListener('click', () => {
+          Sfx.on = !Sfx.on;
+          if (Sfx.on) Sfx.pass();
+          document.getElementById('sfxIcon').textContent = Sfx.on ? '🔊' : '🔇';
+          document.getElementById('sfxText').textContent = Sfx.on ? 'Audio On' : 'Muted';
+        });
+
+        document.getElementById('downloadCleanFileBtn').addEventListener('click', downloadCleanCopy);
+        document.getElementById('downloadCertBtn').addEventListener('click', downloadReceiptPng);
+        document.getElementById('runAllProbesBtn').addEventListener('click', () => executeProbes('all'));
+
+        // File upload & drag-drop
+        const fileIn = document.getElementById('fileInputEl');
+        const dropZone = document.getElementById('fileDropZone');
+
+        function handlePickedFile(file) {
+          if (!file) return;
+          if (file.size > 750 * 1024) {
+            toast('Choose a file under 750 KB (respects SN24 1 MiB request cap)');
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = function (ev) {
+            runInspectFlow(file.name, new Uint8Array(ev.target.result));
+          };
+          reader.readAsArrayBuffer(file);
+        }
+
+        fileIn.addEventListener('change', (e) => handlePickedFile(e.target.files && e.target.files[0]));
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('drop-active'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drop-active'));
+        dropZone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dropZone.classList.remove('drop-active');
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+            handlePickedFile(e.dataTransfer.files[0]);
+          }
+        });
+
+        document.querySelectorAll('.sample-file-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const s = buildSampleBytes(btn.getAttribute('data-sample'));
+            runInspectFlow(s.filename, s.bytes);
+          });
+        });
+
+        // Gatekeeper game buttons
+        document.getElementById('gkModeDailyBtn').addEventListener('click', () => startGatekeeperShift('daily'));
+        document.getElementById('gkModePracticeBtn').addEventListener('click', () => startGatekeeperShift('practice'));
+        document.getElementById('btnAdmitStatic').addEventListener('click', () => submitDecision('static'));
+        document.getElementById('btnAdmitOci').addEventListener('click', () => submitDecision('oci'));
+        document.getElementById('btnQuarantine').addEventListener('click', () => submitDecision('quarantine'));
+        document.getElementById('gkCopyShareBtn').addEventListener('click', () => {
+          copySafe(document.getElementById('gkSharePreview').textContent, 'Copied SN24 Validator Share Card!');
+        });
+      }
+
+      window.onload = async function () {
+        try {
+          const saved = JSON.parse(localStorage.getItem('glassbox_gk_v1') || '{}');
+          if (saved.streak) {
+            state.game.streak = Number(saved.streak) || 0;
+            state.game.lastUtc = String(saved.lastUtc || '');
+            document.getElementById('gameStreakPill').textContent = '🛡️ ' + state.game.streak + 'd';
+          }
+        } catch (e) {}
+
+        renderAttestationHeader();
+        bindUI();
+        renderProbeCards();
+
+        // Refresh live attestation from server if running inside SN24 container
+        const liveAtt = await callContainerApi('/api/attest', 'GET');
+        if (liveAtt && liveAtt.liveContainer) {
+          state.attest = liveAtt;
+          renderAttestationHeader();
+        }
+
+        // Load initial dirty .env artifact so page opens rich & immediately demonstrable
+        const initSample = buildSampleBytes('env');
+        runInspectFlow(initSample.filename, initSample.bytes);
+      };
+    })();
+  </script>
+</body>
+</html>
